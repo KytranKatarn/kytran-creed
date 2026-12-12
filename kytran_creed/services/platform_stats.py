@@ -1,7 +1,6 @@
 """Fetch and cache live governance stats from the A.R.C.H.I.E. platform.
 
-Uses Headscale mesh IP (100.64.0.4) — required for hub-to-hub inter-cluster
-calls per canonical architecture (ADR mesh routing mandate, KB #263641).
+Uses the configured internal platform origin for hub-to-hub calls.
 Never use the public CDN hostname — Hostinger caps at 60s and bypasses queue.
 """
 
@@ -13,8 +12,14 @@ import urllib.request
 
 logger = logging.getLogger(__name__)
 
-# Mesh IP — canonical for inter-cluster calls from hub containers
-_HUB_URL = os.environ.get("PLATFORM_BASE_URL", "http://100.64.0.4:3000").rstrip("/") + "/tools/department-hq"
+# Keep the welfare-specific override and accept the internal origin used by
+# the Citadel deployment. The original mesh default supports older installs.
+_PLATFORM_ORIGIN = (
+    os.environ.get("PLATFORM_BASE_URL")
+    or os.environ.get("KYTRAN_PLATFORM_INTERNAL")
+    or "http://100.64.0.4:3000"
+)
+_HUB_URL = _PLATFORM_ORIGIN.rstrip("/") + "/tools/department-hq"
 
 PLATFORM_STATS_URL = f"{_HUB_URL}/api/creed/public-stats"
 FLEET_AGENTS_URL = f"{_HUB_URL}/api/creed/fleet-agents"
