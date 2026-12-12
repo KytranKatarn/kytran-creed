@@ -1,5 +1,3 @@
-import os
-import requests
 from flask import Blueprint, render_template, jsonify, redirect, url_for
 from flask_login import current_user, login_required
 
@@ -13,10 +11,6 @@ from kytran_creed.services.platform_stats import (
 )
 
 dashboard_bp = Blueprint("dashboard", __name__)
-
-# Mesh IP — canonical for inter-cluster calls from hub containers (ADR mesh routing)
-_PLATFORM_BASE = os.getenv("PLATFORM_BASE_URL", "http://100.64.0.4:3000")
-_CREED_API_BASE = f"{_PLATFORM_BASE}/tools/department-hq"
 
 
 @dashboard_bp.route("/")
@@ -51,18 +45,10 @@ def platform_stats_api():
 @dashboard_bp.route("/welfare")
 def agent_welfare():
     """Public Agent Welfare page — live welfare + ethics governance data."""
-    welfare = {}
-    try:
-        r = requests.get(
-            f"{_CREED_API_BASE}/api/creed/public-stats",
-            timeout=8,
-        )
-        if r.status_code == 200:
-            welfare = r.json()
-    except Exception:
-        pass
-    trend = get_ethics_trend(30)
-    overflow = get_overflow_activations()
+    # Serve cached data when the hub is slow and bound each cold request.
+    welfare = get_platform_stats(timeout=2) or {}
+    trend = get_ethics_trend(30, timeout=2)
+    overflow = get_overflow_activations(timeout=2)
     return render_template(
         "welfare.html",
         welfare=welfare,

@@ -7,13 +7,14 @@ Never use the public CDN hostname — Hostinger caps at 60s and bypasses queue.
 
 import json
 import logging
+import os
 import time
 import urllib.request
 
 logger = logging.getLogger(__name__)
 
 # Mesh IP — canonical for inter-cluster calls from hub containers
-_HUB_URL = "http://100.64.0.4:3000/tools/department-hq"
+_HUB_URL = os.environ.get("PLATFORM_BASE_URL", "http://100.64.0.4:3000").rstrip("/") + "/tools/department-hq"
 
 PLATFORM_STATS_URL = f"{_HUB_URL}/api/creed/public-stats"
 FLEET_AGENTS_URL = f"{_HUB_URL}/api/creed/fleet-agents"
@@ -35,13 +36,13 @@ def _fetch_json(url: str, timeout: int = 10):
     return json.loads(resp.read())
 
 
-def get_platform_stats():
+def get_platform_stats(*, timeout: int = 10):
     """Return cached platform stats, refreshing every 5 minutes."""
     now = time.time()
     if _stats_cache["data"] and now < _stats_cache["expires"]:
         return _stats_cache["data"]
     try:
-        data = _fetch_json(PLATFORM_STATS_URL)
+        data = _fetch_json(PLATFORM_STATS_URL, timeout=timeout)
         if data.get("success"):
             _stats_cache["data"] = data
             _stats_cache["expires"] = now + 300  # 5 min TTL
@@ -72,14 +73,14 @@ def get_fleet_agents():
     return _fleet_cache["data"]
 
 
-def get_ethics_trend(days: int = 30):
+def get_ethics_trend(days: int = 30, *, timeout: int = 10):
     """Return ethics trend data for the last N days, cached for 5 min per days value."""
     now = time.time()
     entry = _trend_cache.get(days)
     if entry and now < entry["expires"]:
         return entry["data"]
     try:
-        data = _fetch_json(f"{ETHICS_TREND_URL}?days={days}", timeout=10)
+        data = _fetch_json(f"{ETHICS_TREND_URL}?days={days}", timeout=timeout)
         if data.get("success"):
             _trend_cache[days] = {"data": data, "expires": now + 300}
             return data
@@ -88,13 +89,13 @@ def get_ethics_trend(days: int = 30):
     return (entry or {}).get("data")
 
 
-def get_overflow_activations():
+def get_overflow_activations(*, timeout: int = 8):
     """Return recent overflow activation events, cached for 30s."""
     now = time.time()
     if _overflow_cache["data"] and now < _overflow_cache["expires"]:
         return _overflow_cache["data"]
     try:
-        data = _fetch_json(OVERFLOW_ACTIVATIONS_URL, timeout=8)
+        data = _fetch_json(OVERFLOW_ACTIVATIONS_URL, timeout=timeout)
         if data.get("success"):
             _overflow_cache["data"] = data
             _overflow_cache["expires"] = now + 30
