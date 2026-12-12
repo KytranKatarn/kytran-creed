@@ -33,7 +33,7 @@ def tenant_client(monkeypatch, tmp_path):
     monkeypatch.setattr(pg, "_get_pg_conn", connect)
     monkeypatch.setattr(pg, "_pg_available", False)
     monkeypatch.setattr(pg, "_institute_tenant_id", None)
-    monkeypatch.setenv("REQUIRE_READ_KEYS", "false")
+    monkeypatch.setenv("REQUIRE_READ_KEYS", "true")
     try:
         app = create_app({"TESTING": True, "DB_PATH": str(tmp_path / "auth.db"), "SECRET_KEY": "test"})
         assert pg.is_pg_available(), "Fresh PostgreSQL schema initialization failed"
@@ -57,13 +57,13 @@ def test_postgres_events_and_institute_assessments_are_tenant_scoped(tenant_clie
                     "INSERT INTO tenants (slug, name, contact_email, status) VALUES (%s,%s,%s,'active')",
                     (slug, slug, "fixture@example.invalid"),
                 )
+            for slug in ("tenant-a", "tenant-b", pg.INSTITUTE_SLUG):
                 raw, hashed = generate_api_key()
                 cur.execute(
                     "INSERT INTO api_keys (tenant_id,key_hash) SELECT id,%s FROM tenants WHERE slug=%s",
                     (hashed, slug),
                 )
                 keys[slug] = {"Authorization": "Bearer " + raw}
-            for slug in ("tenant-a", "tenant-b", pg.INSTITUTE_SLUG):
                 cur.execute(
                     """INSERT INTO governance_events (tenant_id,event_type,source_platform,agent_id,category,severity)
                        SELECT id,'agent_action',slug,'fixture','safety','info' FROM tenants WHERE slug=%s""",
@@ -76,14 +76,26 @@ def test_postgres_events_and_institute_assessments_are_tenant_scoped(tenant_clie
                 )
                 assessments[slug] = cur.fetchone()[0]
 
-    for slug, headers in [*keys.items(), (pg.INSTITUTE_SLUG, {})]:
+    for slug, headers in keys.items():
         result = client.get("/api/v1/events", headers=headers)
         assert result.status_code == 200
         assert [event["source_platform"] for event in result.json["events"]] == [slug]
+    unregistered_key, _ = generate_api_key()
+    for headers in ({}, {"Authorization": f"Bearer {unregistered_key}"}):
+        result = client.get("/api/v1/events", headers=headers)
+        assert result.status_code == 401
+        assert result.json["success"] is False
+        assert "events" not in result.json
     assert client.get("/api/v1/audit", headers=keys["tenant-a"]).status_code == 403
     assert client.get("/api/v1/audit").status_code == 403
     assert client.post("/login", data={"username": "auditor", "password": "integration-test-password"}).status_code == 302
     assert client.get("/api/v1/audit").status_code == 200
     assert client.get(f"/aia/{assessments[pg.INSTITUTE_SLUG]}").status_code == 200
-    for slug in keys:
-        assert client.get(f"/aia/{assessments[slug]}").status_code == 302
+    for slug in ("tenant-a", "tenant-b"):
+        denied = client.get(f"/aia/{assessments[slug]}", follow_redirects=True)
+        assert [(response.status_code, response.location) for response in denied.history] == [(302, "/aia/")]
+        assert denied.status_code == 200
+        page = denied.get_data(as_text=True)
+        assert "Assessment not found." in page
+        assert pg.INSTITUTE_SLUG in page
+        assert slug not in page
