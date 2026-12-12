@@ -27,8 +27,10 @@ def test_configured_postgres_event_api_never_falls_back(client, monkeypatch, pg_
         "description": "Test event",
     }
 
-    assert client.get("/api/v1/events").status_code == 503
-    assert client.post("/api/v1/events", json=event).status_code == 503
+    read = client.get("/api/v1/events")
+    write = client.post("/api/v1/events", json=event)
+    assert read.status_code == write.status_code == 503
+    assert read.json == write.json == {"success": False, "error": "Governance event store unavailable"}
     sqlite.assert_not_called()
 
 

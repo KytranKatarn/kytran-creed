@@ -17,8 +17,17 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 _SQLITE_INSTITUTE_TENANT = "00000000-0000-0000-0000-000000000001"
 
 
-def _store_event(event: GovernanceEvent, tenant_id: str | None = None) -> int | None:
-    """Write to the configured store. Return None when required PostgreSQL is unavailable.
+class GovernanceEventStoreUnavailable(RuntimeError):
+    """The configured governance event store could not serve the request."""
+
+
+@api_bp.errorhandler(GovernanceEventStoreUnavailable)
+def _event_store_unavailable(_error):
+    return jsonify({"success": False, "error": "Governance event store unavailable"}), 503
+
+
+def _store_event(event: GovernanceEvent, tenant_id: str | None = None) -> int:
+    """Write to the configured store or raise GovernanceEventStoreUnavailable.
 
     tenant_id None = institute (PG column DEFAULT / SQLite fixed UUID).
     """
@@ -63,7 +72,7 @@ def _store_event(event: GovernanceEvent, tenant_id: str | None = None) -> int | 
                 pass
 
     if Config.PG_HOST:
-        return None
+        raise GovernanceEventStoreUnavailable
 
     # SQLite-only installations
     conn = get_db()
@@ -189,8 +198,6 @@ def post_event():
             return guard_err
 
     event_id = _store_event(event, tenant_id)
-    if event_id is None:
-        return jsonify({"success": False, "error": "Governance event store unavailable"}), 503
     return jsonify({"success": True, "event_id": event_id}), 201
 
 
@@ -287,9 +294,9 @@ def get_events():
             tenant_id = get_institute_tenant_id()
         except Exception as e:
             logger.error("PostgreSQL institute tenant lookup failed: %s", e)
-            return jsonify({"success": False, "error": "Governance event store unavailable"}), 503
+            raise GovernanceEventStoreUnavailable from e
         if tenant_id is None and Config.PG_HOST:
-            return jsonify({"success": False, "error": "Governance event store unavailable"}), 503
+            raise GovernanceEventStoreUnavailable
         tenant_id = tenant_id or _SQLITE_INSTITUTE_TENANT
 
     category = request.args.get("category")
@@ -329,7 +336,7 @@ def get_events():
                 pass
 
     if Config.PG_HOST:
-        return jsonify({"success": False, "error": "Governance event store unavailable"}), 503
+        raise GovernanceEventStoreUnavailable
 
     # SQLite-only installations
     conn = get_db()
