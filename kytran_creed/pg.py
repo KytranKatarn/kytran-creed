@@ -60,7 +60,9 @@ CREATE TABLE IF NOT EXISTS redress_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_redress_status ON redress_requests(status);
 CREATE INDEX IF NOT EXISTS idx_redress_created ON redress_requests(created_at);
+"""
 
+AIA_SCHEMA = """
 CREATE TABLE IF NOT EXISTS aia_assessments (
     id SERIAL PRIMARY KEY,
     name VARCHAR(300) NOT NULL,
@@ -173,6 +175,7 @@ def init_pg():
         cur = conn.cursor()
         cur.execute(SCHEMA)
         cur.execute(TENANT_MIGRATION)
+        cur.execute(AIA_SCHEMA)
         conn.commit()
         conn.close()
         _pg_available = True
