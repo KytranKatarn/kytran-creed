@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, jsonify, redirect, url_for
 from flask_login import current_user, login_required
 
+from kytran_creed.routes.welfare_routes import institute_welfare_summary
 from kytran_creed.services.platform_stats import (
     get_platform_stats,
     get_fleet_agents,
@@ -51,6 +52,7 @@ def agent_welfare():
     overflow = get_overflow_activations(timeout=2)
     return render_template(
         "welfare.html",
+        welfare_summary=institute_welfare_summary(),
         welfare=welfare,
         trend=trend,
         overflow=overflow,
