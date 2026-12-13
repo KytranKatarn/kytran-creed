@@ -1,4 +1,37 @@
 import json
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.mark.parametrize("pg_query_fails", [False, True])
+def test_configured_postgres_event_api_never_falls_back(client, monkeypatch, pg_query_fails):
+    from kytran_creed import pg
+    from kytran_creed.routes import api_routes
+
+    monkeypatch.setattr(api_routes.Config, "PG_HOST", "postgres.test")
+    monkeypatch.setattr(pg, "get_institute_tenant_id", lambda: "institute")
+    conn = Mock() if pg_query_fails else None
+    if conn:
+        conn.cursor.return_value.execute.side_effect = RuntimeError("PostgreSQL query failed")
+    monkeypatch.setattr(api_routes, "get_pg", lambda: conn)
+    sqlite = Mock(side_effect=AssertionError("SQLite must not be used"))
+    monkeypatch.setattr(api_routes, "get_db", sqlite)
+    event = {
+        "event_type": "agent_action",
+        "source_platform": "archie",
+        "agent_id": "agent-1",
+        "agent_name": "Test",
+        "category": "safety",
+        "severity": "info",
+        "description": "Test event",
+    }
+
+    read = client.get("/api/v1/events")
+    write = client.post("/api/v1/events", json=event)
+    assert read.status_code == write.status_code == 503
+    assert read.json == write.json == {"success": False, "error": "Governance event store unavailable"}
+    sqlite.assert_not_called()
 
 
 def test_post_event_returns_201(client):

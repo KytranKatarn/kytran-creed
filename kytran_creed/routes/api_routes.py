@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, jsonify, render_template, request
 
 from kytran_creed.auth import internal_or_admin
+from kytran_creed.config import Config
 from kytran_creed.db import get_db
 from kytran_creed.models import GovernanceEvent, event_json_schema
 from kytran_creed.pg import get_pg, is_pg_available
@@ -16,8 +17,17 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 _SQLITE_INSTITUTE_TENANT = "00000000-0000-0000-0000-000000000001"
 
 
+class GovernanceEventStoreUnavailable(RuntimeError):
+    """The configured governance event store could not serve the request."""
+
+
+@api_bp.errorhandler(GovernanceEventStoreUnavailable)
+def _event_store_unavailable(_error):
+    return jsonify({"success": False, "error": "Governance event store unavailable"}), 503
+
+
 def _store_event(event: GovernanceEvent, tenant_id: str | None = None) -> int:
-    """Try PG first, fall back to SQLite. Returns new event id.
+    """Write to the configured store or raise GovernanceEventStoreUnavailable.
 
     tenant_id None = institute (PG column DEFAULT / SQLite fixed UUID).
     """
@@ -55,13 +65,16 @@ def _store_event(event: GovernanceEvent, tenant_id: str | None = None) -> int:
             pg.close()
             return row[0]
         except Exception as e:
-            logger.error("PG store failed, falling back to SQLite: %s", e)
+            logger.error("PostgreSQL event write failed: %s", e)
             try:
                 pg.close()
             except Exception:
                 pass
 
-    # SQLite fallback
+    if Config.PG_HOST:
+        raise GovernanceEventStoreUnavailable
+
+    # SQLite-only installations
     conn = get_db()
     try:
         cur = conn.execute(
@@ -277,7 +290,14 @@ def get_events():
         rejected = keyless_read_rejected()
         if rejected:
             return rejected
-        tenant_id = get_institute_tenant_id() or _SQLITE_INSTITUTE_TENANT
+        try:
+            tenant_id = get_institute_tenant_id()
+        except Exception as e:
+            logger.error("PostgreSQL institute tenant lookup failed: %s", e)
+            raise GovernanceEventStoreUnavailable from e
+        if tenant_id is None and Config.PG_HOST:
+            raise GovernanceEventStoreUnavailable
+        tenant_id = tenant_id or _SQLITE_INSTITUTE_TENANT
 
     category = request.args.get("category")
     severity = request.args.get("severity")
@@ -309,13 +329,16 @@ def get_events():
             pg.close()
             return jsonify({"events": rows, "limit": limit, "offset": offset})
         except Exception as e:
-            logger.error("PG list failed, falling back to SQLite: %s", e)
+            logger.error("PostgreSQL event list failed: %s", e)
             try:
                 pg.close()
             except Exception:
                 pass
 
-    # SQLite fallback
+    if Config.PG_HOST:
+        raise GovernanceEventStoreUnavailable
+
+    # SQLite-only installations
     conn = get_db()
     try:
         conditions = []
