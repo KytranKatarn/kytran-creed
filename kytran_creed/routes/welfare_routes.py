@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, jsonify, request
 
+from kytran_creed.config import Config
 from kytran_creed.db import get_db
 from kytran_creed.pg import get_pg
 from kytran_creed.services.badge_service import BADGE_COLORS
@@ -152,20 +153,26 @@ def _rows_to_events(rows, pg_mode: bool) -> tuple[list[dict], float]:
     return events, span_days
 
 
-@welfare_bp.route("/welfare", methods=["GET"])
-def get_welfare():
-    """Institute-tenant AI-workforce welfare summary. Alias for the institute
-    tenant, exactly like /api/v1/scores. CORS-open, 60s cache."""
+def institute_welfare_summary(days: int = 30) -> dict:
+    """Return the Institute score used by the public page and JSON endpoint."""
     from kytran_creed.pg import get_institute_tenant_id
 
-    days = int(request.args.get("days", 30))
     try:
-        events, span = _get_welfare_events(days, get_institute_tenant_id())
-        result = calculate_welfare(events, span_days=span)
+        tenant_id = get_institute_tenant_id()
+        if tenant_id is None and Config.PG_HOST:
+            return calculate_welfare([], span_days=0.0)
+        events, span = _get_welfare_events(days, tenant_id)
+        return calculate_welfare(events, span_days=span)
     except Exception as e:
         logger.error("welfare summary failed: %s", e)
-        # Clean provisional response — never 500 on the public surface.
-        result = calculate_welfare([], span_days=0.0)
+        return calculate_welfare([], span_days=0.0)
+
+
+@welfare_bp.route("/welfare", methods=["GET"])
+def get_welfare():
+    """Institute-tenant AI-workforce welfare summary. CORS-open, 60s cache."""
+    days = int(request.args.get("days", 30))
+    result = institute_welfare_summary(days)
     result["generated_at"] = datetime.utcnow().isoformat() + "Z"
     result["cache_seconds"] = 60
     return jsonify(result), 200, _CACHE

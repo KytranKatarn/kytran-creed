@@ -4,6 +4,8 @@ Verifies the welfare scorer + public endpoints, AND that the existing 6-pillar
 ethics score is untouched (welfare never leaks into the pillars).
 """
 
+import pytest
+
 from kytran_creed.services.scoring_engine import CATEGORIES, calculate_scores
 from kytran_creed.services.welfare_engine import DIMENSIONS, calculate_welfare
 
@@ -69,6 +71,22 @@ def test_get_welfare_endpoint_clean_when_no_data(client):
     assert "generated_at" in data
     assert data["cache_seconds"] == 60
     assert resp.headers["Access-Control-Allow-Origin"] == "*"
+
+
+def test_welfare_without_configured_institute_tenant_does_not_read_unscoped(client, monkeypatch):
+    from kytran_creed import pg
+    from kytran_creed.routes import welfare_routes
+
+    def fail_unscoped(*args):
+        pytest.fail("Welfare must not query events without the Institute tenant")
+
+    monkeypatch.setattr(welfare_routes.Config, "PG_HOST", "postgres.test")
+    monkeypatch.setattr(pg, "get_institute_tenant_id", lambda: None)
+    monkeypatch.setattr(welfare_routes, "_get_welfare_events", fail_unscoped)
+    result = client.get("/api/v1/welfare")
+    assert result.status_code == 200
+    assert result.json["provisional"] is True
+    assert result.json["overall"] is None
 
 
 def test_get_welfare_after_ingest(client):
